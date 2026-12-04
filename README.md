@@ -165,6 +165,8 @@ The `setup` command writes hooks into different settings paths based on `--targe
 
 Defaults to auto-detect — set explicitly with `--target=<name>` when the env signals are ambiguous (CI, generic terminals).
 
+For Claude Code, setup registers eight hooks: `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `Notification` and `PreCompact`. Claude Code fires `PostToolUseFailure` instead of `PostToolUse` when a tool call fails, so failed calls show up as failures with their error, not as calls that never finished. Installed before 0.7.2? Run `npx -y @voightxyz/sdk@latest setup` again: it reuses your key, offers your current privacy level, and only adds the missing hook.
+
 Cursor's hooks schema has no env block, so the setup writes a small wrapper script (`~/.cursor/hooks/voight.sh`) that exports `VOIGHT_KEY` and `VOIGHT_PRIVACY` before invoking the hook handler. Codex needs no hooks at all: it ships native OpenTelemetry export, and the wizard points it at Voight's OTLP receiver (`[otel]` in `~/.codex/config.toml`, JSON encoding, your API key in the Authorization header) — each Codex session lands as one trace. Other targets keep the env directly in their settings file.
 
 Targets for Gemini, Replit Agent, and other coding-agent surfaces are on the roadmap.
