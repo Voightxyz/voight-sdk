@@ -3,8 +3,9 @@
  *
  * Claude Code feeds the hook a JSON object on stdin:
  *   {
- *     hook_event_name: "PreToolUse" | "PostToolUse" | "UserPromptSubmit"
- *                    | "Stop" | "SubagentStop" | "Notification" | "PreCompact",
+ *     hook_event_name: "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+ *                    | "UserPromptSubmit" | "Stop" | "SubagentStop"
+ *                    | "Notification" | "PreCompact",
  *     session_id: string,
  *     cwd: string,
  *     transcript_path: string,
@@ -77,6 +78,11 @@ type HookEvent = {
   tool_name?: string
   tool_input?: Record<string, unknown>
   tool_response?: Record<string, unknown>
+  /** PostToolUseFailure only: what went wrong, as Claude Code reports it. */
+  error?: string
+  /** PostToolUseFailure only: the call was aborted rather than failing. */
+  is_interrupt?: boolean
+  duration_ms?: number
   prompt?: string
   message?: string
   reason?: string
@@ -457,6 +463,12 @@ function extractToolDetail(
 
 // --- Response inspection -----------------------------------------------
 
+/** The error text of a PostToolUseFailure event, never empty. */
+function failureEventMessage(evt: HookEvent): string {
+  if (typeof evt.error === 'string' && evt.error.trim() !== '') return evt.error
+  return evt.is_interrupt === true ? 'tool call interrupted' : 'tool call failed'
+}
+
 function detectFailure(tr: Record<string, unknown> | undefined): {
   failed: boolean
   errorMessage?: string
@@ -532,7 +544,7 @@ function responsePreview(
 
 // --- Mapping ------------------------------------------------------------
 
-function mapEvent(evt: HookEvent): LogInput & { reasoning: string } {
+export function mapEvent(evt: HookEvent): LogInput & { reasoning: string } {
   const event = evt.hook_event_name ?? 'unknown'
 
   // Trace ID lifecycle: UserPromptSubmit starts a new trace; everything
@@ -586,10 +598,18 @@ function mapEvent(evt: HookEvent): LogInput & { reasoning: string } {
         },
       }
     }
-    case 'PostToolUse': {
+    case 'PostToolUse':
+    // Claude Code fires PostToolUseFailure instead of PostToolUse when a
+    // tool call fails. It closes the same PreToolUse, so it shares this
+    // path: duration, denial detection and token attribution included.
+    case 'PostToolUseFailure': {
       const detail = extractToolDetail(evt.tool_name, evt.tool_input)
       const tr = evt.tool_response
-      const { failed, errorMessage } = detectFailure(tr)
+      const isFailureEvent = event === 'PostToolUseFailure'
+      const { failed, errorMessage } = isFailureEvent
+        ? { failed: true, errorMessage: failureEventMessage(evt) }
+        : detectFailure(tr)
+      const interrupted = isFailureEvent && evt.is_interrupt === true
       const responseTokens = extractTokens(tr)
 
       // When the failure shape matches a permission-denial pattern
@@ -606,7 +626,11 @@ function mapEvent(evt: HookEvent): LogInput & { reasoning: string } {
       const key = durationKey(evt.session_id, evt.tool_name, evt.tool_input)
       const startedAt = consumeStart(key)
       const durationMs =
-        typeof startedAt === 'number' ? Date.now() - startedAt : undefined
+        typeof startedAt === 'number'
+          ? Date.now() - startedAt
+          : typeof evt.duration_ms === 'number'
+            ? evt.duration_ms
+            : undefined
 
       const durationStr =
         durationMs !== undefined ? ` (${formatDuration(durationMs)})` : ''
@@ -720,6 +744,7 @@ function mapEvent(evt: HookEvent): LogInput & { reasoning: string } {
           ...(tokensBreakdown ? { tokensBreakdown } : {}),
           ...(transcriptModel ? { model: transcriptModel } : {}),
           ...(denial ? { denial } : {}),
+          ...(interrupted ? { interrupted: true } : {}),
         },
       }
     }

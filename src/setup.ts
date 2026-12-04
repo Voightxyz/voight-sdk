@@ -6,6 +6,7 @@
  *   - env.VOIGHT_PRIVACY        (capture level: minimal | standard | full)
  *   - hooks.PreToolUse          (fires before any tool the agent runs)
  *   - hooks.PostToolUse         (fires after, with result)
+ *   - hooks.PostToolUseFailure  (fires instead of PostToolUse when the tool fails)
  *   - hooks.UserPromptSubmit    (every prompt the user sends)
  *   - hooks.Stop                (run finished)
  *
@@ -94,9 +95,13 @@ export function detectTarget(
 
 const SETUP_DEFAULT_PRIVACY: PrivacyLevel = 'standard'
 
-const SUPPORTED_HOOKS = [
+// PostToolUseFailure: Claude Code fires it instead of PostToolUse when a
+// tool call fails, so without it a failed call looks like one that never
+// finished.
+export const SUPPORTED_HOOKS = [
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
   'UserPromptSubmit',
   'Stop',
   'SubagentStop',
@@ -638,7 +643,7 @@ function readSettings(path: string): Record<string, any> {
   }
 }
 
-function ensureHook(
+export function ensureHook(
   settings: Record<string, any>,
   hookName: HookName,
 ): boolean {
@@ -664,7 +669,7 @@ function ensureHook(
     hooks: [{ type: 'command', command: HOOK_COMMAND }],
   }
   // Tool-firing hooks support a matcher; lifecycle hooks don't.
-  if (hookName === 'PreToolUse' || hookName === 'PostToolUse') {
+  if (hookName === 'PreToolUse' || hookName === 'PostToolUse' || hookName === 'PostToolUseFailure') {
     entry.matcher = '*'
   }
   list.push(entry)
